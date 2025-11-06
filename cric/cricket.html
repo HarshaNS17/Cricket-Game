@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Proper Cricket Game</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: linear-gradient(to bottom, #228B22, #87CEEB); color: white; text-align: center; margin: 0; padding: 10px; }
+        canvas { border: 2px solid #FFD700; background: #90EE90; display: block; margin: 0 auto; }
+        .controls { margin: 10px; }
+        button { background: #FFD700; color: black; border: none; padding: 10px 15px; margin: 5px; border-radius: 5px; cursor: pointer; font-size: 16px; }
+        button:hover { background: #FFA500; }
+        .scoreboard { background: rgba(0,0,0,0.8); padding: 10px; margin: 10px auto; width: 90%; border-radius: 10px; display: flex; justify-content: space-around; }
+        .ml-meter { background: #FFF; width: 200px; height: 20px; margin: 10px auto; border-radius: 10px; }
+        .ml-fill { height: 100%; background: #00FF00; border-radius: 10px; width: 0%; transition: width 0.5s; }
+    </style>
+</head>
+<body>
+    <h1>🏏 Proper Cricket Game 🏏</h1>
+    <div class="scoreboard">
+        <div>You: <span id="player-score">0</span>/<span id="player-wickets">0</span></div>
+        <div>AI Bowler: <span id="ai-score">0</span>/<span id="ai-wickets">0</span></div>
+        <div>Balls: <span id="balls">0</span></div>
+    </div>
+    <div>ML Hit Success Meter:</div>
+    <div class="ml-meter"><div id="ml-fill" class="ml-fill"></div></div>
+    <canvas id="gameCanvas" width="800" height="500"></canvas>
+    <div class="controls">
+        <button id="swing-btn">Swing Bat</button>
+        <button id="leave-btn">Leave Ball</button>
+        <button id="reset-btn">Restart Full Game</button>
+    </div>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.18.0/dist/tf.min.js"></script>
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        let playerScore = 0, playerWickets = 0, aiScore = 0, aiWickets = 0, balls = 0;
+        let ballX = 400, ballY = 50, ballSpeed = 3, ballAngle = 0;
+        let batsmanX = 400, batsmanY = 450;
+        let fielders = [
+            {x: 200, y: 200, emoji: '🏃‍♂️'},
+            {x: 600, y: 200, emoji: '🏃‍♂️'},
+            {x: 400, y: 100, emoji: '🏃‍♂️'},
+            {x: 100, y: 300, emoji: '🏃‍♂️'}
+        ];
+        let isBallBowled = false, isBallHit = false, canSwing = false;
+        let mlModel;
+        
+        // Train ML model for hit success
+        async function initML() {
+            const xs = tf.tensor2d([[0.1], [0.3], [0.5], [0.7], [0.9]]);
+            const ys = tf.tensor2d([[0.1], [0.4], [0.7], [0.8], [0.9]]);
+            mlModel = tf.sequential();
+            mlModel.add(tf.layers.dense({units: 1, inputShape: [1]}));
+            mlModel.compile({optimizer: 'sgd', loss: 'meanSquaredError'});
+            await mlModel.fit(xs, ys, {epochs: 20});
+        }
+        
+        // Draw field, wickets, players
+        function drawScene() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#90EE90';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(380, 480, 40, 10); // Batsman wickets
+            ctx.fillRect(380, 10, 40, 10);  // Bowler wickets
+            ctx.font = '40px Arial';
+            ctx.fillText('🧑‍🏏', batsmanX, batsmanY);
+            ctx.fillText('🤖', 400, 50);
+            ctx.beginPath();
+            ctx.arc(ballX, ballY, 8, 0, 2 * Math.PI);
+            ctx.fillStyle = '#FFF';
+            ctx.fill();
+            fielders.forEach(f => {
+                ctx.fillText(f.emoji, f.x, f.y);
+            });
+        }
+        
+        // AI Bowl
+        function aiBowl() {
+            if (isBallBowled) return;
+            ballX = 400; ballY = 50; // Reset ball position
+            ballSpeed = 2 + Math.random() * 2;
+            ballAngle = (Math.random() - 0.5) * 0.3;
+            isBallBowled = true;
+            isBallHit = false;
+            canSwing = false;
+            balls++;
+            updateScore();
+            const bowlInterval = setInterval(() => {
+                ballY += ballSpeed;
+                ballX += ballAngle * ballSpeed;
+                drawScene();
+                if (ballY >= batsmanY - 50) {
+                    canSwing = true;
+                }
+                if (ballY >= batsmanY - 20) {
+                    clearInterval(bowlInterval);
+                    isBallBowled = false;
+                    canSwing = false;
+                    if (!isBallHit && Math.abs(ballX - batsmanX) < 20) {
+                        // Out: Reset score to 0, increment wickets, restart
+                        playerScore = 0;
+                        playerWickets++;
+                        balls = 0;
+                        alert('Out! Score reset to 0. Restarting innings...');
+                        updateScore();
+                        if (playerWickets >= 10) {
+                            alert('All out! Match Over.');
+                            resetGame();
+                        } else {
+                            setTimeout(aiBowl, 1000);
+                        }
+                    } else {
+                        // Continue to next ball
+                        setTimeout(aiBowl, 1000);
+                    }
+                }
+            }, 50);
+        }
+        
+        // User Swing Bat
+        function swingBat() {
+            if (!canSwing || isBallHit) {
+                alert('Not the right time to swing! Wait for the ball.');
+                return;
+            }
+            const timing = Math.random();
+            const pred = mlModel.predict(tf.tensor2d([[timing]])).dataSync()[0];
+            document.getElementById('ml-fill').style.width = `${pred * 100}%`;
+            if (Math.random() < pred) {
+                isBallHit = true;
+                const hitAngle = (Math.random() - 0.5) * 2;
+                ballSpeed = 6;
+                ballAngle = hitAngle;
+                const runs = Math.floor(Math.random() * 6) + 1; // 1-6 runs
+                playerScore += runs;
+                alert(`Hit! +${runs} runs. Total: ${playerScore}`);
+                fielders.forEach(f => {
+                    const dx = ballX - f.x;
+                    const dy = ballY - f.y;
+                    f.x += dx * 0.05;
+                    f.y += dy * 0.05;
+                });
+            } else {
+                alert('Missed the ball!');
+            }
+        }
+        
+        // Leave Ball
+        function leaveBall() {
+            if (!isBallBowled) {
+                alert('No ball in play!');
+                return;
+            }
+            alert('Ball left. No runs.');
+            isBallBowled = false;
+            setTimeout(aiBowl, 1000);
+        }
+        
+        function updateScore() {
+            document.getElementById('player-score').innerText = playerScore;
+            document.getElementById('player-wickets').innerText = playerWickets;
+            document.getElementById('ai-score').innerText = aiScore;
+            document.getElementById('ai-wickets').innerText = aiWickets;
+            document.getElementById('balls').innerText = balls;
+        }
+        
+        function resetGame() {
+            playerScore = playerWickets = aiScore = aiWickets = balls = 0;
+            ballX = 400; ballY = 50; isBallBowled = false; isBallHit = false; canSwing = false;
+            updateScore();
+            drawScene();
+            setTimeout(aiBowl, 500);
+        }
+        
+        // Event listeners
+        document.getElementById('swing-btn').addEventListener('click', swingBat);
+        document.getElementById('leave-btn').addEventListener('click', leaveBall);
+        document.getElementById('reset-btn').addEventListener('click', resetGame);
+        
+        initML();
+        drawScene();
+        setTimeout(aiBowl, 500);
+    </script>
+</body>
+</html>
